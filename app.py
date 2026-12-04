@@ -1109,7 +1109,7 @@ if 'show_signup_confirm' not in st.session_state:
 # AI 챗봇 세션 상태 초기화
 if 'ai_chat_history' not in st.session_state:
     st.session_state['ai_chat_history'] = [
-        {"role": "assistant", "content": "안녕하세요. AI 어시스턴트입니다. 대학 행정 자동화나 개발 관련 궁금증을 편하게 질문해 주세요."}
+        {"role": "assistant", "content": "안녕하세요. AI 어시스턴트예요. 대학 행정 자동화나 개발 관련 궁금증을 편하게 물어보세요."}
     ]
 
 
@@ -1358,12 +1358,17 @@ def inject_design_system():
     .repo-author-badge { font-size: 13px; color: var(--muted-foreground); }
     .repo-desc { font-size: 15px; line-height: 1.6; color: var(--grey-700); margin: 6px 0 4px 0; word-break: keep-all; overflow-wrap: anywhere; }
 
+    .gal-title { font-size: 16px; font-weight: 700; line-height: 1.4; height: 44.8px; margin: 16px 0 10px 0; color: var(--foreground);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; letter-spacing: -0.015em; }
+    .gal-meta { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; height: 24px; }
+    .gal-sub { font-size: 13px; color: var(--muted-foreground); height: 20px; margin-bottom: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     div[data-testid="stImage"] { background: transparent !important; box-shadow: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; }
     div[data-testid="stImage"] img { display: block; margin: 0 auto; background: transparent !important; }
 
     /* 갤러리 썸네일: 같은 비율로 잘라 보여주고, 투명 버튼을 덮어 눌러서 크게 볼 수 있게 함 */
     div[class*="st-key-thumbwrap_"] { position: relative; }
-    div[class*="st-key-thumbwrap_"] img { width: 100% !important; height: 180px; object-fit: cover; border-radius: 14px; }
+    div[class*="st-key-thumbwrap_"] div[data-testid="stImage"], div[class*="st-key-thumbwrap_"] div[data-testid="stImageContainer"], div[class*="st-key-thumbwrap_"] figure { width: 100% !important; max-width: 100% !important; }
+    div[class*="st-key-thumbwrap_"] img { max-width: 100% !important; width: 100% !important; height: 180px; object-fit: cover; border-radius: 14px; }
     div[class*="st-key-thumbbtn_"] { position: absolute !important; top: 0; left: 0; width: 100%; height: 180px; z-index: 3; margin: 0 !important; }
     div[class*="st-key-thumbbtn_"] div[data-testid="stButton"] { width: 100%; height: 100%; }
     div[class*="st-key-thumbbtn_"] button { width: 100% !important; height: 100% !important; min-height: 0 !important; opacity: 0 !important; cursor: zoom-in !important; background: transparent !important; }
@@ -1479,6 +1484,33 @@ def inject_design_system():
     }
 
     div[data-testid="stSpinner"] p { white-space: nowrap !important; }
+
+    /* AI 어시스턴트 팝업: 토스식 말풍선 */
+    .ai-intro-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--foreground); }
+    .ai-intro-sub { font-size: 14px; color: var(--muted-foreground); margin: 4px 0 10px 0; }
+    .ai-chip-ok { display: inline-block; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-weak); padding: 4px 12px; border-radius: 999px; margin-bottom: 10px; }
+    div[class*="st-key-ai_chat_box"] { background: var(--muted); border-radius: 20px; padding: 6px 4px; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessage"] { background: transparent !important; padding: 6px 12px; gap: 0; width: 100%; justify-content: flex-start !important; align-items: flex-start; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageAvatarUser"],
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageAvatarAssistant"],
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessage"] > div:first-child:not([data-testid="stChatMessageContent"]) { display: none !important; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] {
+        background: #FFFFFF; border-radius: 18px 18px 18px 4px; padding: 12px 16px 14px !important; overflow: visible !important; max-width: 86%; width: fit-content !important; flex: 0 1 auto !important;
+        box-shadow: var(--shadow-sm); font-size: 15px; line-height: 1.6; color: var(--foreground);
+    }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] { margin: 0 auto 0 0 !important; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { flex-direction: row !important; justify-content: flex-end !important; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
+        background: var(--accent); color: #FFFFFF; border-radius: 18px 18px 4px 18px; margin: 0 0 0 auto !important;
+    }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] * { color: #FFFFFF !important; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] h1,
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] h2,
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] h3,
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] h4 { font-size: 16px !important; margin: 4px 0 6px 0; padding: 0; }
+    div[class*="st-key-ai_chat_box"] [data-testid="stChatMessageContent"] p { margin-bottom: 4px; }
+    div[data-testid="stChatInput"] { border-radius: 16px !important; }
+    div[data-testid="stChatInput"] textarea { background: var(--muted) !important; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -2020,32 +2052,46 @@ def render_ai_privacy_notice():
 
 @st.dialog("AI 어시스턴트", width="large")
 def show_ai_assistant_dialog(ai_privacy_ack):
-    st.caption("질문과 함께 파일을 첨부하면 파일 형식·내부 구조·확인 가능한 내용까지 근거를 표시해 답변합니다.")
-
+    st.markdown(
+        "<div class='ai-intro'><div class='ai-intro-title'>궁금한 걸 편하게 물어보세요</div>"
+        "<div class='ai-intro-sub'>파일을 올리면 형식과 내용을 확인한 근거로 답해요.</div></div>",
+        unsafe_allow_html=True
+    )
     if ai_privacy_ack:
-        st.caption("개인정보 보호 안내 확인 완료 · 민감정보는 자동 마스킹됩니다.")
+        st.markdown("<span class='ai-chip-ok'>개인정보 안내 확인 완료 · 민감정보는 자동으로 가려서 보내요</span>", unsafe_allow_html=True)
     else:
         st.warning("먼저 개인정보 보호 안내를 확인해 주세요.")
 
-    chat_file = st.file_uploader(
-        "분석할 파일 첨부 (선택)",
-        accept_multiple_files=False,
-        key="floating_chat_file",
-        help="CSV, Excel, JSON, TXT, PDF, Word, PowerPoint, 이미지 등. 읽지 못한 내용은 추측하지 않습니다."
-    )
-    if chat_file:
-        st.caption(f"첨부됨: {chat_file.name} · {len(chat_file.getvalue()):,} bytes")
+    with st.expander("파일 첨부 (선택)", expanded=bool(st.session_state.get("floating_chat_file"))):
+        chat_file = st.file_uploader(
+            "분석할 파일",
+            accept_multiple_files=False,
+            key="floating_chat_file",
+            label_visibility="collapsed",
+            help="CSV, Excel, JSON, TXT, PDF, Word, PowerPoint, 이미지 등. 읽지 못한 내용은 추측하지 않아요."
+        )
+        if chat_file:
+            st.caption(f"첨부됨: {chat_file.name} · {len(chat_file.getvalue()):,} bytes")
 
-    chat_box = st.container(height=380)
+    chat_box = st.container(height=400, key="ai_chat_box")
     with chat_box:
         for msg in st.session_state['ai_chat_history']:
             with st.chat_message(msg["role"]):
                 st.markdown(_no_mermaid(msg.get("display", msg["content"])))
 
+    quick_prompt = None
+    if len(st.session_state['ai_chat_history']) <= 1:
+        _qs = ["산출물 설명 정리해 줘", "오류 원인 같이 찾아 줘", "업무 자동화 아이디어 알려 줘"]
+        _qcols = st.columns(len(_qs), gap="small")
+        for _qc, _q in zip(_qcols, _qs):
+            with _qc:
+                if st.button(_q, key=f"ai_quick_{_q}", width="stretch", disabled=not ai_privacy_ack):
+                    quick_prompt = _q
+
     chat_input_col, new_question_col = st.columns([8.8, 1.2], gap="small")
     with chat_input_col:
         chat_prompt = st.chat_input(
-            "질문을 입력하세요...",
+            "질문을 입력해 주세요",
             key="floating_chat_input",
             disabled=not ai_privacy_ack
         )
@@ -2060,10 +2106,13 @@ def show_ai_assistant_dialog(ai_privacy_ack):
 
     if new_question_clicked:
         st.session_state['ai_chat_history'] = [
-            {"role": "assistant", "content": "안녕하세요. AI 어시스턴트입니다. 대학 행정 자동화나 개발 관련 궁금증을 편하게 질문해 주세요."}
+            {"role": "assistant", "content": "안녕하세요. AI 어시스턴트예요. 대학 행정 자동화나 개발 관련 궁금증을 편하게 물어보세요."}
         ]
         st.session_state.pop("floating_chat_file", None)
         st.rerun(scope="fragment")
+
+    if quick_prompt and not chat_prompt:
+        chat_prompt = quick_prompt
 
     if chat_prompt:
         question = chat_prompt.strip()
@@ -2263,7 +2312,7 @@ def show_main_page():
         st.write("<br>", unsafe_allow_html=True)
         chart_col1, chart_col2 = st.columns(2)
         with chart_col1:
-            with st.container(border=True):
+            with st.container(border=True, height=380):
                 st.markdown("##### 프로젝트 활동 현황")
                 st.caption("최근 7일간 실제 등록된 산출물 건수")
                 if repo_data_all:
@@ -2300,8 +2349,9 @@ def show_main_page():
                 else:
                     st.info("시각화할 프로젝트 데이터가 부족합니다.")
         with chart_col2:
-            with st.container(border=True):
+            with st.container(border=True, height=380):
                 st.markdown("##### 부서별 프로젝트 분포")
+                st.caption("부서별 등록 산출물 비중")
                 if repo_data_all:
                     df_repo = pd.DataFrame(repo_data_all)
                     cat_counts = df_repo.get('category', pd.Series(['미분류'] * len(df_repo))).value_counts().reset_index()
@@ -2352,7 +2402,7 @@ def show_main_page():
 
         # --- [AI 어시스턴트: 오른쪽 아래 버튼 → 팝업창] ---
         st.markdown("""<style>
-        .st-key-open_ai_dialog { position: fixed; right: 28px; bottom: 28px; z-index: 999; width: auto !important; }
+        .st-key-open_ai_dialog { position: fixed; right: 28px; bottom: 84px; z-index: 999; width: auto !important; }
         .st-key-open_ai_dialog div[data-testid="stButton"] > button { border-radius: 999px !important; padding: 12px 22px !important; min-height: 48px;
             border: none !important; background-color: var(--accent) !important; box-shadow: var(--shadow-lg); }
         .st-key-open_ai_dialog div[data-testid="stButton"] > button:hover { background-color: var(--accent-strong) !important; }
@@ -2469,15 +2519,16 @@ def show_main_page():
                         g_cols = st.columns(g_cols_n)
                         for g_col, g_item in zip(g_cols, filtered_repo[row_start:row_start + g_cols_n]):
                             with g_col:
-                                with st.container(border=True):
+                                with st.container(border=True, height=450):
                                     _render_thumb_clickable(g_item, "gal")
                                     g_done = bool(g_item.get('completed_at'))
                                     g_status = "<span class='proj-status-done'>완료</span>" if g_done else "<span class='proj-status-progress'>진행중</span>"
                                     st.markdown(
-                                        f"<div class='repo-title-row'><p class='repo-title'>{_html.escape(str(g_item['title']))}</p>{g_status}</div>",
+                                        f"<div class='gal-title'>{_html.escape(str(g_item['title']))}</div>"
+                                        f"<div class='gal-meta'>{g_status}<span class='repo-cat-badge'>v{_latest_version(g_item)}</span></div>"
+                                        f"<div class='gal-sub'>{_html.escape(str(g_item.get('category', '일반')))} · {_html.escape(str(get_display_name(g_item['author'])))} · {_html.escape(str(g_item['date'])[:10])}</div>",
                                         unsafe_allow_html=True
                                     )
-                                    st.caption(f"v{_latest_version(g_item)} · {g_item.get('category', '일반')} · {get_display_name(g_item['author'])} · {str(g_item['date'])[:10]}")
                                     if st.button("자세히 보기", key=f"gal_open_{g_item['id']}", width="stretch"):
                                         st.session_state["gallery_selected_id"] = g_item['id']
                                         st.rerun()
