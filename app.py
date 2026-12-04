@@ -2007,26 +2007,36 @@ def render_department_timeline():
     timeline_df = pd.DataFrame(rows)
     timeline_df = timeline_df.sort_values("시작")
 
+    # 긴 프로젝트명이 그래프 영역을 잠식하지 않도록 축 라벨은 줄이고, 전체 이름은 마우스를 올리면 보여줍니다.
+    _seen = {}
+    _labels = []
+    for _t in timeline_df["프로젝트명"].astype(str):
+        _lab = _t if len(_t) <= 22 else _t[:21] + "…"
+        _seen[_lab] = _seen.get(_lab, 0) + 1
+        _labels.append(_lab if _seen[_lab] == 1 else f"{_lab} ({_seen[_lab]})")
+    timeline_df["표시명"] = _labels
+
     fig = px.timeline(
-        timeline_df, x_start="시작", x_end="종료", y="프로젝트명",
+        timeline_df, x_start="시작", x_end="종료", y="표시명",
         color="상태",
-        color_discrete_map={"완료": "#3182F6", "진행중": "#C7D6FF"},
+        color_discrete_map={"완료": "#3182F6", "진행중": "#A8CBFB"},
         hover_data={
             "부서": True, 
             "담당자": True, 
             "상태": True, 
-            "프로젝트명": False,
+            "프로젝트명": True,
+            "표시명": False,
             "시작": "|%Y년 %m월 %d일 %H:%M",
             "종료": "|%Y년 %m월 %d일 %H:%M"
         }
     )
-    fig.update_yaxes(autorange="reversed", title="", categoryorder="array", categoryarray=timeline_df["프로젝트명"].tolist())
-    fig.update_xaxes(title="", tickformat="%Y년 %m월 %d일 %H:%M")
+    fig.update_yaxes(autorange="reversed", title="", categoryorder="array", categoryarray=timeline_df["표시명"].tolist())
+    fig.update_xaxes(title="", tickformat="%Y.%m.%d", tickangle=0, nticks=7, showgrid=True, gridcolor="#E5E8EB", ticks="outside", tickcolor="#D1D6DB")
     
     fig.update_traces(marker_line_width=0, opacity=0.95)
     fig.update_layout(
-        height=max(220, 46 * len(timeline_df)),
-        margin=dict(l=10, r=10, t=10, b=10),
+        height=max(260, 46 * len(timeline_df) + 40),
+        margin=dict(l=10, r=10, t=10, b=30),
         font=dict(family="Pretendard, sans-serif", color="#0F172A", size=12),
         plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
         legend_title_text='상태',
