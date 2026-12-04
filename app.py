@@ -222,22 +222,34 @@ def _get_thumb_entry(item):
 
 
 def _render_thumb(item, width="stretch"):
-    """대표 이미지가 있으면 표시하고, 없거나 읽을 수 없으면 자리표시 박스를 그립니다."""
+    """대표 이미지를 고정 크기(높이 180px) 상자에 꽉 채워 보여줍니다. 없거나 읽을 수 없으면 같은 크기의 빈 상자를 그립니다."""
     entry = _get_thumb_entry(item)
     msg = "대표 이미지 없음"
     if entry and entry.get("file_url"):
         try:
-            st.image(_load_thumb_bytes(entry.get("file_url")), width=width)
+            img_b64 = base64.b64encode(_load_thumb_bytes(entry.get("file_url"), 560)).decode("ascii")
+            st.markdown(f"<div class='thumb-box'><img src='data:image/jpeg;base64,{img_b64}' alt=''></div>", unsafe_allow_html=True)
             return True
         except Exception as exc:
             msg = f"이미지를 불러오지 못했습니다 ({_html.escape(str(exc)[:60])})"
-    st.markdown(
-        "<div style='box-sizing:border-box; height:180px; display:flex; align-items:center; justify-content:center; text-align:center; padding:8px; "
-        "background:var(--muted); border-radius:10px; color:var(--muted-foreground); font-size:12px;'>"
-        f"{msg}</div>",
-        unsafe_allow_html=True
-    )
+    st.markdown(f"<div class='thumb-box'>{msg}</div>", unsafe_allow_html=True)
     return False
+
+
+_ISO_DT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
+
+
+def _normalize_dt_str(value):
+    """구글 시트가 돌려주는 ISO 날짜(2026-12-04T05:25:00.000Z)를 한국 시간 'YYYY-MM-DD HH:MM'으로 바꿉니다."""
+    if not isinstance(value, str) or not _ISO_DT_RE.match(value.strip()):
+        return value
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(KST)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return value
 
 
 def _fmt_text(text):
@@ -961,6 +973,9 @@ def load_data():
                                 s_item[col] = []
                         if str(s_item.get('completed_at')) in ('', 'None', 'nan'):
                             s_item['completed_at'] = None
+                        for _dc in ('date', 'completed_at'):
+                            if s_item.get(_dc):
+                                s_item[_dc] = _normalize_dt_str(s_item[_dc])
                         parsed_repo.append(s_item)
                     local_data['repository'] = parsed_repo
 
@@ -973,11 +988,11 @@ def load_data():
 
                 survey_list = result.get("survey", [])
                 if survey_list:
-                    local_data['survey'] = survey_list
+                    local_data['survey'] = [{k: _normalize_dt_str(v) for k, v in r.items()} if isinstance(r, dict) else r for r in survey_list]
 
                 tl_list = result.get("timeline_log", [])
                 if tl_list:
-                    local_data['timeline_log'] = tl_list
+                    local_data['timeline_log'] = [{k: _normalize_dt_str(v) for k, v in r.items()} if isinstance(r, dict) else r for r in tl_list]
             else:
                 _log(f"GAS 응답 오류: {result.get('error')}", "warn")
         else:
@@ -1366,7 +1381,10 @@ def inject_design_system():
     div[data-testid="stImage"] img { display: block; margin: 0 auto; background: transparent !important; }
 
     /* 갤러리 썸네일: 같은 비율로 잘라 보여주고, 투명 버튼을 덮어 눌러서 크게 볼 수 있게 함 */
-    div[class*="st-key-thumbwrap_"] { position: relative; }
+    div[class*="st-key-thumbwrap_"] { position: relative; height: 180px; }
+    .thumb-box { box-sizing: border-box; width: 100%; height: 180px; border-radius: 14px; overflow: hidden; background: var(--muted);
+        display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted-foreground); font-size: 12px; }
+    .thumb-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
     div[class*="st-key-thumbwrap_"] div[data-testid="stImage"], div[class*="st-key-thumbwrap_"] div[data-testid="stImageContainer"], div[class*="st-key-thumbwrap_"] figure { width: 100% !important; max-width: 100% !important; }
     div[class*="st-key-thumbwrap_"] img { max-width: 100% !important; width: 100% !important; height: 180px; object-fit: cover; border-radius: 14px; }
     div[class*="st-key-thumbbtn_"] { position: absolute !important; top: 0; left: 0; width: 100%; height: 180px; z-index: 3; margin: 0 !important; }
@@ -1926,7 +1944,7 @@ def render_board_table(page_items, start_idx):
             f"<td><span class='board-dept-badge'>{item.get('category', '일반')}</span></td>"
             f"<td style='font-weight:600;'>{item['title']}</td>"
             f"<td style='color:var(--muted-foreground);'>{manager_name}</td>"
-            f"<td style='color:var(--muted-foreground); font-family:var(--font-mono); font-size:12px;'>{item['date']}</td>"
+            f"<td style='color:var(--muted-foreground); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap;'>{item['date']}</td>"
             f"<td style='text-align:center;'>{status_html}</td>"
             f"<td style='text-align:center;'>{issue_cnt}</td>"
             "</tr>"
@@ -2519,7 +2537,7 @@ def show_main_page():
                         g_cols = st.columns(g_cols_n)
                         for g_col, g_item in zip(g_cols, filtered_repo[row_start:row_start + g_cols_n]):
                             with g_col:
-                                with st.container(border=True, height=450):
+                                with st.container(border=True, height=410):
                                     _render_thumb_clickable(g_item, "gal")
                                     g_done = bool(g_item.get('completed_at'))
                                     g_status = "<span class='proj-status-done'>완료</span>" if g_done else "<span class='proj-status-progress'>진행중</span>"
