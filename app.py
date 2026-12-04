@@ -192,7 +192,7 @@ def _download_file_bytes(file_url):
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
-def _load_thumb_bytes(file_url):
+def _load_thumb_bytes(file_url, max_w=800):
     """대표 이미지를 받아 안전한 JPEG(가로 최대 800px)로 변환해 캐시합니다. 실패하면 예외(캐시되지 않음)."""
     from PIL import Image, ImageOps
     data, err = _download_file_bytes(file_url)
@@ -207,8 +207,8 @@ def _load_thumb_bytes(file_url):
         img = bg
     else:
         img = img.convert("RGB")
-    if img.width > 800:
-        img = img.resize((800, max(1, int(img.height * 800 / img.width))))
+    if img.width > max_w:
+        img = img.resize((max_w, max(1, int(img.height * max_w / img.width))))
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=85)
     return out.getvalue()
@@ -232,12 +232,44 @@ def _render_thumb(item, width="stretch"):
         except Exception as exc:
             msg = f"이미지를 불러오지 못했습니다 ({_html.escape(str(exc)[:60])})"
     st.markdown(
-        "<div style='height:150px; display:flex; align-items:center; justify-content:center; text-align:center; padding:8px; "
+        "<div style='box-sizing:border-box; height:180px; display:flex; align-items:center; justify-content:center; text-align:center; padding:8px; "
         "background:var(--muted); border-radius:10px; color:var(--muted-foreground); font-size:12px;'>"
         f"{msg}</div>",
         unsafe_allow_html=True
     )
     return False
+
+
+def _fmt_text(text):
+    """사용자가 입력한 글을 안전하게 이스케이프하고, 줄바꿈을 화면에서도 그대로 보이게 합니다."""
+    return _html.escape(str(text or "")).replace("\r\n", "\n").replace("\n", "<br>")
+
+
+@st.dialog("대표 이미지", width="large")
+def show_thumb_dialog(item_id):
+    item = next((p for p in st.session_state['app_data']['repository'] if str(p['id']) == str(item_id)), None)
+    if item is None:
+        st.info("산출물을 찾을 수 없어요.")
+        return
+    entry = _get_thumb_entry(item)
+    try:
+        st.image(_load_thumb_bytes(entry.get("file_url"), 1600), width="stretch")
+    except Exception as exc:
+        st.warning(f"이미지를 불러오지 못했어요. ({str(exc)[:60]})")
+    st.markdown(f"**{_html.escape(str(item['title']))}**")
+    if item.get("desc"):
+        st.markdown(f"<p class='repo-desc'>{_fmt_text(item['desc'])}</p>", unsafe_allow_html=True)
+    if st.button("상세 보기", key=f"thumb_dlg_open_{item['id']}", type="primary", width="stretch"):
+        st.session_state["gallery_selected_id"] = item['id']
+        st.rerun()
+
+
+def _render_thumb_clickable(item, key_prefix):
+    """대표 이미지를 보여주고, 이미지를 누르면 팝업으로 크게 보여줍니다."""
+    with st.container(key=f"thumbwrap_{key_prefix}_{item['id']}"):
+        shown = _render_thumb(item)
+        if shown and st.button("크게 보기", key=f"thumbbtn_{key_prefix}_{item['id']}"):
+            show_thumb_dialog(item['id'])
 
 
 # ---- 버전 관리: 버전 정보는 files 목록의 각 파일 항목(version, version_note ...)에 함께 저장됩니다.
@@ -618,7 +650,9 @@ def _build_ai_guardrail_system(role_description):
 - 파일을 읽지 못했거나 정보가 부족한 부분은 '확인 불가'라고 표시합니다.
 - 파일 형식만 보고 내용이나 오류를 추측하지 않습니다.
 - 코드가 아닌 표, JSON, 문서, 프레젠테이션, 이미지도 먼저 형식과 구조를 설명한 뒤 분석합니다.
-- 사용자가 한눈에 이해하도록 제목, 핵심 요약, 우선순위, 근거, 확인 필요 사항을 Markdown으로 구분합니다."""
+- 사용자가 한눈에 이해하도록 제목, 핵심 요약, 우선순위, 근거, 확인 필요 사항을 Markdown으로 구분합니다.
+- 사용자가 요청하지 않으면 Mermaid 다이어그램(```mermaid)을 쓰지 않습니다.
+- 확인되지 않은 내용으로 '추정/예상' 항목을 만들지 않습니다."""
 
 
 def _split_ai_feedback_sections(text):
@@ -661,7 +695,7 @@ def render_ai_feedback_card(feedback_text, feedback_time):
             unsafe_allow_html=True
         )
         st.markdown("#### 한눈에 보는 결론")
-        st.markdown(_clip_text(summary_body, 900))
+        st.markdown(_no_mermaid(_clip_text(summary_body, 900)))
 
         detail_sections = [section for i, section in enumerate(sections) if i != summary_index and section[1].strip()]
         if detail_sections:
@@ -669,7 +703,7 @@ def render_ai_feedback_card(feedback_text, feedback_time):
             for title, body in detail_sections:
                 expanded = "주요 발견" in title
                 with st.expander(title, expanded=expanded):
-                    st.markdown(body)
+                    st.markdown(_no_mermaid(body))
 
 
 def generate_ai_followup_stream(title, desc, ai_feedback, user_comment):
@@ -1023,7 +1057,7 @@ if 'app_data' not in st.session_state:
             "<p style='color: #475569; font-size: 15px; margin: 0 0 50px 0; font-weight: 500; letter-spacing: -0.01em;'>대학 직원이 현장의 불편을 AI로 해결하는 실험 공간</p>"
             "<div style='width: 100%; max-width: 280px; margin: 0 auto;'>"
             "<div style='width: 100%; height: 4px; background-color: #E2E8F0; border-radius: 4px; overflow: hidden; margin-bottom: 14px;'>"
-            "<div style='height: 100%; background: linear-gradient(90deg, #0052FF, #4D7CFF); border-radius: 4px; animation: loadingBar 2.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;'></div>"
+            "<div style='height: 100%; background: linear-gradient(90deg, #3182F6, #4D7CFF); border-radius: 4px; animation: loadingBar 2.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;'></div>"
             "</div>"
             "<p style='color: #64748B; font-size: 13px; margin: 0; font-weight: 500;'>잠시만 기다려 주세요.</p>"
             "</div>"
@@ -1189,39 +1223,45 @@ def inject_design_system():
     st.markdown("""
     <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css');
-    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
 
+    /* 토스(TDS) 레퍼런스: 토스 블루 단일 강조색 · cool-grey 중립색 · 1px 헤어라인 · 평면 표면 · 그라디언트/리프트 없음.
+       배경색(은은한 블루 톤)과 기능은 그대로 유지합니다. */
     :root {
         --background: #FFFFFF;
-        --foreground: #0F172A;
-        --muted: #F1F5F9;
-        --muted-foreground: #64748B;
-        --accent: #0052FF;
-        --accent-secondary: #4D7CFF;
+        --foreground: #191F28;
+        --muted: #F2F4F6;
+        --muted-foreground: #6B7684;
+        --accent: #3182F6;
+        --accent-strong: #1B64DA;
+        --accent-weak: #E8F3FF;
+        --accent-secondary: #3182F6;
         --accent-foreground: #FFFFFF;
-        --border: #E2E8F0;
+        --border: #E5E8EB;
         --card: #FFFFFF;
-        --ring: #0052FF;
+        --ring: #3182F6;
+        --grey-700: #4E5968;
+        --grey-500: #8B95A1;
+        --grey-300: #D1D6DB;
+        --danger: #F04452;
 
-        --font-display: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-        --font-body: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-        --font-mono: 'JetBrains Mono', 'Pretendard', monospace;
+        --font-display: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+        --font-body: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+        --font-mono: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 
-        --shadow-sm: 0 1px 3px rgba(0,0,0,0.06);
-        --shadow-md: 0 4px 6px rgba(0,0,0,0.07);
-        --shadow-lg: 0 10px 15px rgba(0,0,0,0.08);
-        --shadow-xl: 0 20px 25px rgba(0,0,0,0.1);
-        --shadow-accent: 0 4px 14px rgba(0,82,255,0.25);
-        --shadow-accent-lg: 0 8px 24px rgba(0,82,255,0.35);
+        --shadow-sm: 0 1px 2px rgba(10,24,56,0.04), 0 1px 1px rgba(10,24,56,0.04);
+        --shadow-md: 0 4px 12px rgba(10,24,56,0.06), 0 1px 2px rgba(10,24,56,0.04);
+        --shadow-lg: 0 8px 20px rgba(10,24,56,0.08), 0 1px 2px rgba(10,24,56,0.04);
+        --shadow-xl: 0 12px 32px rgba(10,24,56,0.10), 0 2px 6px rgba(10,24,56,0.06);
+        --shadow-accent: 0 4px 12px rgba(49,130,246,0.18);
+        --shadow-accent-lg: 0 8px 24px rgba(49,130,246,0.24);
     }
 
     html, body, .stApp, [class*="css"] {
         font-family: var(--font-body) !important;
+        letter-spacing: -0.005em;
     }
 
-    html {
-        background-color: var(--background) !important;
-    }
+    html { background-color: var(--background) !important; }
     html::before {
         content: "";
         position: fixed;
@@ -1233,108 +1273,73 @@ def inject_design_system():
             radial-gradient(circle at 50% 85%, rgba(0,82,255,0.05) 0%, transparent 50%);
         background-repeat: no-repeat;
         background-size: 200% 200%;
-        animation: bgFloat 22s ease-in-out infinite;
-    }
-    @keyframes bgFloat {
-        0%   { background-position: 0% 0%, 100% 0%, 50% 100%; }
-        50%  { background-position: 30% 30%, 70% 40%, 60% 70%; }
-        100% { background-position: 0% 0%, 100% 0%, 50% 100%; }
+        background-position: 0% 0%, 100% 0%, 50% 100%;
     }
 
-    .stApp {
-        color: var(--foreground);
-        background-color: transparent !important;
-    }
-    [data-testid="stSidebar"] {
-        background-color: transparent !important;
-    }
-    [data-testid="stSidebar"] > div {
-        background-color: transparent !important;
-    }
-    [data-testid="stHeader"] {
-        background-color: transparent !important;
-    }
+    .stApp { color: var(--foreground); background-color: transparent !important; }
+    [data-testid="stSidebar"], [data-testid="stSidebar"] > div, [data-testid="stHeader"] { background-color: transparent !important; }
 
     h1, h2, h3 {
         font-family: var(--font-display) !important;
-        font-weight: 800;
+        font-weight: 700;
         letter-spacing: -0.02em;
         color: var(--foreground);
+        line-height: 1.3;
     }
     h4, h5, h6 {
         font-family: var(--font-display) !important;
         font-weight: 700;
-        letter-spacing: -0.01em;
+        letter-spacing: -0.015em;
+        color: var(--foreground);
     }
-    code, .mono-label {
-        font-family: var(--font-mono) !important;
-    }
+    code, .mono-label { font-family: 'JetBrains Mono', ui-monospace, monospace !important; }
 
     ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+    ::-webkit-scrollbar-thumb { background: var(--grey-300); border-radius: 8px; }
 
-    .gradient-text {
-        background: linear-gradient(to right, var(--accent), var(--accent-secondary));
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        display: inline-block;
-    }
+    .gradient-text { color: var(--accent); display: inline-block; }
 
     .metric-card {
         background-color: var(--card);
-        padding: 20px;
-        border-radius: 16px;
+        padding: 20px 22px;
+        border-radius: 20px;
         border: 1px solid var(--border);
         margin-bottom: 15px;
-        box-shadow: var(--shadow-md);
-        transition: box-shadow 0.3s ease-out, transform 0.3s ease-out;
+        box-shadow: var(--shadow-sm);
     }
-    .metric-card:hover {
-        box-shadow: var(--shadow-lg);
-        transform: translateY(-3px);
-    }
-    .metric-card .label { font-size: 12px; color: var(--muted-foreground); font-weight: bold; }
-    .metric-card .value { font-size: 28px; font-weight: 800; color: var(--foreground); }
-    .metric-card .sub { font-size: 11px; color: var(--muted-foreground); margin-top: 4px; }
+    .metric-card .label { font-size: 13px; color: var(--muted-foreground); font-weight: 600; }
+    .metric-card .value { font-size: 28px; font-weight: 700; color: var(--foreground); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .metric-card .sub { font-size: 12px; color: var(--muted-foreground); margin-top: 4px; }
 
     div[data-testid="stVerticalBlockBorderWrapper"] {
-        border-radius: 16px !important;
-        box-shadow: var(--shadow-md);
-        transition: box-shadow 0.3s ease-out;
+        border-radius: 20px !important;
+        box-shadow: var(--shadow-sm);
         background-color: var(--card) !important;
-    }
-    div[data-testid="stVerticalBlockBorderWrapper"]:hover {
-        box-shadow: var(--shadow-lg);
+        border: 1px solid var(--border) !important;
     }
 
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.login-hero-inner) {
         border-radius: 24px !important;
         box-shadow: var(--shadow-xl) !important;
         padding: 12px 24px 24px 24px !important;
-        animation: fadeInUp 0.7s ease-out;
         margin-top: 24px;
         background-color: var(--card) !important;
     }
     .login-hero-inner { position: relative; }
 
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.repo-card-inner) {
-        border-radius: 18px !important;
+        border-radius: 20px !important;
         box-shadow: var(--shadow-sm) !important;
-        padding: 20px 22px !important;
-        margin-bottom: 18px;
-        animation: fadeInUp 0.5s ease-out;
+        padding: 22px 24px !important;
+        margin-bottom: 16px;
         border: 1px solid var(--border) !important;
-        transition: box-shadow 0.25s ease-out, transform 0.25s ease-out;
+        transition: box-shadow 0.2s ease;
     }
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.repo-card-inner):hover {
-        box-shadow: var(--shadow-accent) !important;
-        transform: translateY(-2px);
-    }
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.repo-card-inner):hover { box-shadow: var(--shadow-md) !important; }
     .repo-card-inner { position: relative; }
 
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.board-wrapper-marker) {
-        border-radius: 16px !important;
+        border-radius: 20px !important;
         box-shadow: var(--shadow-sm) !important;
         padding: 18px 20px !important;
         border: 1px solid var(--border) !important;
@@ -1342,184 +1347,138 @@ def inject_design_system():
     }
     .board-wrapper-marker { position: relative; }
 
-    .repo-title-row {
-        display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
-        margin-bottom: 10px;
-    }
-    .repo-title { font-size: 19px; font-weight: 800; color: var(--foreground); margin: 0; }
+    .repo-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .repo-title { font-size: 18px; font-weight: 700; color: var(--foreground); margin: 0; letter-spacing: -0.015em; line-height: 1.4; }
 
-    .repo-meta-row {
-        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-        margin: 0 0 12px 0;
-    }
+    .repo-meta-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px 0; }
     .repo-cat-badge {
-        font-family: var(--font-mono); font-size: 11px; color: var(--accent);
-        background: rgba(0,82,255,0.08); padding: 3px 10px; border-radius: 999px;
-        border: 1px solid rgba(0,82,255,0.2);
+        font-size: 12px; font-weight: 600; color: var(--accent);
+        background: var(--accent-weak); padding: 3px 10px; border-radius: 999px; border: none;
     }
-    .repo-author-badge {
-        font-size: 12px; color: var(--muted-foreground);
-    }
-    .repo-desc { font-size: 13px; color: var(--muted-foreground); margin: 4px 0 4px 0; }
+    .repo-author-badge { font-size: 13px; color: var(--muted-foreground); }
+    .repo-desc { font-size: 15px; line-height: 1.6; color: var(--grey-700); margin: 6px 0 4px 0; word-break: keep-all; overflow-wrap: anywhere; }
 
-    @keyframes fadeInUp {
-        from { opacity: 0; transform: translateY(16px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
+    div[data-testid="stImage"] { background: transparent !important; box-shadow: none !important; border-radius: 0 !important; margin: 0 !important; padding: 0 !important; }
+    div[data-testid="stImage"] img { display: block; margin: 0 auto; background: transparent !important; }
 
-    div[data-testid="stImage"] {
-        background: transparent !important;
-        box-shadow: none !important;
-        border-radius: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }
-    div[data-testid="stImage"] img {
-        display: block;
-        margin: 0 auto;
-        background: transparent !important;
-    }
+    /* 갤러리 썸네일: 같은 비율로 잘라 보여주고, 투명 버튼을 덮어 눌러서 크게 볼 수 있게 함 */
+    div[class*="st-key-thumbwrap_"] { position: relative; }
+    div[class*="st-key-thumbwrap_"] img { width: 100% !important; height: 180px; object-fit: cover; border-radius: 14px; }
+    div[class*="st-key-thumbbtn_"] { position: absolute !important; top: 0; left: 0; width: 100%; height: 180px; z-index: 3; margin: 0 !important; }
+    div[class*="st-key-thumbbtn_"] div[data-testid="stButton"] { width: 100%; height: 100%; }
+    div[class*="st-key-thumbbtn_"] button { width: 100% !important; height: 100% !important; min-height: 0 !important; opacity: 0 !important; cursor: zoom-in !important; background: transparent !important; }
+    div[class*="st-key-thumbwrap_"]:hover img { filter: brightness(0.96); }
 
     #realtime-timer-badge {
-        background: linear-gradient(135deg, var(--foreground), #1e293b);
-        color: white;
-        text-align: center;
-        padding: 8px 0;
-        font-family: var(--font-mono);
-        font-weight: 600;
-        font-size: 13px;
-        border-radius: 8px;
-        box-shadow: var(--shadow-sm);
-        letter-spacing: 0.05em;
+        background: var(--foreground); color: white; text-align: center; padding: 8px 0;
+        font-weight: 600; font-size: 13px; border-radius: 12px; font-variant-numeric: tabular-nums;
     }
 
     .sidebar-brand-card {
-        background: linear-gradient(160deg, var(--muted), var(--card));
-        padding: 22px;
-        border-radius: 16px;
-        text-align: center;
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow-sm);
+        background: var(--muted); padding: 22px; border-radius: 20px; text-align: center; border: none;
     }
-    .sidebar-brand-card .tag {
-        font-family: var(--font-mono);
-        font-size: 18px;
-        font-weight: 700;
-        padding: 8px 0;
-        background: linear-gradient(to right, var(--accent), var(--accent-secondary));
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-    }
+    .sidebar-brand-card .tag { font-size: 18px; font-weight: 700; padding: 8px 0; color: var(--accent); }
 
-    .issue-badge-open {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: rgba(234,88,12,0.1); color: #C2410C; border: 1px solid rgba(234,88,12,0.3);
-        padding: 2px 10px; border-radius: 999px;
+    /* 배지: 옅은 배경 + 시맨틱 텍스트색, 보더 없음 */
+    .issue-badge-open, .proj-status-progress {
+        display: inline-block; font-size: 12px; font-weight: 600; white-space: nowrap;
+        background: var(--accent-weak); color: var(--accent); border: none; padding: 3px 10px; border-radius: 999px;
     }
-    .issue-badge-done {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: rgba(22,163,74,0.1); color: #15803D; border: 1px solid rgba(22,163,74,0.3);
-        padding: 2px 10px; border-radius: 999px;
+    .issue-badge-done, .proj-status-done {
+        display: inline-block; font-size: 12px; font-weight: 600; white-space: nowrap;
+        background: #E6F6EC; color: #1B7F4B; border: none; padding: 3px 10px; border-radius: 999px;
     }
     .role-badge-admin {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: rgba(0,82,255,0.1); color: var(--accent); border: 1px solid rgba(0,82,255,0.3);
-        padding: 2px 10px; border-radius: 999px;
+        display: inline-block; font-size: 12px; font-weight: 600;
+        background: var(--accent-weak); color: var(--accent); border: none; padding: 3px 10px; border-radius: 999px;
     }
     .role-badge-user {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: var(--muted); color: var(--muted-foreground); border: 1px solid var(--border);
-        padding: 2px 10px; border-radius: 999px;
-    }
-    .proj-status-progress {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: rgba(234,88,12,0.1); color: #C2410C; border: 1px solid rgba(234,88,12,0.3);
-        padding: 2px 10px; border-radius: 999px; white-space: nowrap;
-    }
-    .proj-status-done {
-        display: inline-block; font-size: 11px; font-family: var(--font-mono);
-        background: rgba(22,163,74,0.1); color: #15803D; border: 1px solid rgba(22,163,74,0.3);
-        padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+        display: inline-block; font-size: 12px; font-weight: 600;
+        background: var(--muted); color: var(--muted-foreground); border: none; padding: 3px 10px; border-radius: 999px;
     }
 
-    .confirm-row {
-        display: flex; justify-content: space-between; padding: 10px 0;
-        border-bottom: 1px solid var(--border); font-size: 14px;
-    }
-    .confirm-row .k { color: var(--muted-foreground); font-weight: 600; }
-    .confirm-row .v { color: var(--foreground); font-weight: 700; }
+    .confirm-row { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 15px; }
+    .confirm-row .k { color: var(--muted-foreground); font-weight: 500; }
+    .confirm-row .v { color: var(--foreground); font-weight: 600; }
 
-    div[data-testid="stButton"] > button {
-        border-radius: 10px !important;
-        font-weight: 500 !important;
-        transition: all 0.2s ease-out !important;
-    }
-    div[data-testid="stButton"] > button:hover {
-        transform: translateY(-1px);
-        color: var(--accent) !important;
-    }
-    div[data-testid="stButton"] > button:active {
-        transform: scale(0.98);
-    }
-    div[data-testid="stFormSubmitButton"] > button {
-        background: linear-gradient(to right, var(--accent), var(--accent-secondary)) !important;
-        color: white !important;
-        border: none !important;
-        border-radius: 10px !important;
+    /* 버튼: 보조 = grey-100 채움, 주요(primary/제출) = 토스 블루 채움, 눌림은 어둡게 */
+    div[data-testid="stButton"] > button, div[data-testid="stDownloadButton"] > button, a[data-testid="stBaseLinkButton-secondary"] {
+        border-radius: 12px !important;
         font-weight: 600 !important;
-        box-shadow: var(--shadow-sm);
-        transition: all 0.2s ease-out !important;
+        min-height: 44px;
+        background-color: var(--muted) !important;
+        border: none !important;
+        color: var(--foreground) !important;
+        transition: background-color 0.15s ease, transform 0.12s ease !important;
     }
-    div[data-testid="stFormSubmitButton"] > button:hover {
-        filter: brightness(1.08);
-        box-shadow: var(--shadow-accent-lg);
-        transform: translateY(-1px);
-    }
-    div[data-testid="stFormSubmitButton"] > button:active {
-        transform: scale(0.98);
-    }
-    div[data-baseweb="tab-list"] { gap: 6px; }
-    button[data-baseweb="tab"] {
-        border-radius: 8px 8px 0 0 !important;
-        font-weight: 500;
-    }
-    div[data-testid="stTextInput"] input, div[data-testid="stTextArea"] textarea {
-        border-radius: 10px !important;
-        border: 1px solid var(--border) !important;
-        background-color: var(--card) !important;
+    div[data-testid="stButton"] > button:hover, div[data-testid="stDownloadButton"] > button:hover, a[data-testid="stBaseLinkButton-secondary"]:hover {
+        background-color: var(--border) !important;
         color: var(--foreground) !important;
     }
+    div[data-testid="stButton"] > button:active { transform: scale(0.98); }
+    div[data-testid="stButton"] > button:disabled { opacity: 0.3; }
+    div[data-testid="stButton"] > button[kind="primary"], div[data-testid="stButton"] > button[data-testid="stBaseButton-primary"], div[data-testid="stFormSubmitButton"] > button {
+        background-color: var(--accent) !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+        min-height: 48px;
+        box-shadow: none;
+        transition: background-color 0.15s ease, transform 0.12s ease !important;
+    }
+    div[data-testid="stButton"] > button[kind="primary"]:hover, div[data-testid="stFormSubmitButton"] > button:hover {
+        background-color: var(--accent-strong) !important;
+        color: #FFFFFF !important;
+        box-shadow: none;
+    }
+    div[data-testid="stButton"] > button[kind="primary"] p, div[data-testid="stFormSubmitButton"] > button p { color: #FFFFFF !important; }
+    div[data-testid="stFormSubmitButton"] > button:active { transform: scale(0.98); }
+
+    /* 탭 / 분절 컨트롤 */
+    div[data-baseweb="tab-list"] { gap: 6px; }
+    button[data-baseweb="tab"] { border-radius: 8px 8px 0 0 !important; font-weight: 600; }
+    div[data-baseweb="tab-highlight"] { background-color: var(--accent) !important; }
+    button[data-baseweb="tab"][aria-selected="true"] { color: var(--accent) !important; }
+
+    div[data-testid="stButtonGroup"] div[role="radiogroup"] { background: var(--muted); border-radius: 14px; padding: 4px; width: fit-content; gap: 2px; }
+    div[data-testid="stButtonGroup"] button[data-variant="segmented_control"] { border: none !important; background: transparent !important; border-radius: 10px !important; min-height: 36px; color: var(--grey-700) !important; font-weight: 600; box-shadow: none !important; }
+    div[data-testid="stButtonGroup"] button[data-variant="segmented_control"] p { color: var(--grey-700) !important; font-weight: 600; }
+    div[data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] { background: #FFFFFF !important; box-shadow: var(--shadow-sm) !important; }
+    div[data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] p { color: var(--foreground) !important; }
+
+    /* 입력창: 회색 채움 → 포커스 시 흰 배경 + 1.5px 블루 */
+    div[data-testid="stTextInput"] input, div[data-testid="stTextArea"] textarea, div[data-baseweb="select"] > div {
+        border-radius: 12px !important;
+        border: 1px solid var(--border) !important;
+        background-color: var(--muted) !important;
+        color: var(--foreground) !important;
+    }
+    div[data-testid="stTextInput"] input { min-height: 46px; }
     div[data-testid="stTextInput"] input:focus, div[data-testid="stTextArea"] textarea:focus {
+        background-color: #FFFFFF !important;
         border-color: var(--accent) !important;
-        box-shadow: 0 0 0 2px rgba(0,82,255,0.25) !important;
+        box-shadow: 0 0 0 1px var(--accent) !important;
     }
-    div[data-testid="stTextInput"] input::placeholder, div[data-testid="stTextArea"] textarea::placeholder {
-        color: var(--muted-foreground) !important;
-        opacity: 0.7 !important;
-    }
+    div[data-testid="stTextInput"] input::placeholder, div[data-testid="stTextArea"] textarea::placeholder { color: var(--grey-500) !important; opacity: 1 !important; }
+    div[data-testid="stFileUploaderDropzone"] { background-color: var(--muted) !important; border: 1px dashed var(--grey-300) !important; border-radius: 14px !important; }
+    div[data-testid="stExpander"] details { border-radius: 16px !important; border: 1px solid var(--border) !important; background: var(--card); }
+    div[data-testid="stDialog"] div[role="dialog"] { border-radius: 24px !important; box-shadow: var(--shadow-xl) !important; }
     hr { border-color: var(--border) !important; }
 
     .board-table { width: 100%; border-collapse: collapse; background-color: var(--card); }
     .board-table th {
-        text-align: left; font-size: 12px; color: var(--muted-foreground);
-        border-bottom: 2px solid var(--border); padding: 10px 8px;
-        font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.05em;
+        text-align: left; font-size: 13px; font-weight: 600; color: var(--muted-foreground);
+        border-bottom: 1px solid var(--border); padding: 12px 8px;
     }
-    .board-table td {
-        padding: 12px 8px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--foreground);
-        vertical-align: middle;
-    }
+    .board-table td { padding: 14px 8px; border-bottom: 1px solid var(--border); font-size: 15px; color: var(--foreground); vertical-align: middle; font-variant-numeric: tabular-nums; }
     .board-table tr:hover td { background-color: var(--muted); }
     .board-dept-badge {
-        font-family: var(--font-mono); font-size: 11px; color: var(--accent);
-        background: rgba(0,82,255,0.08); padding: 2px 8px; border-radius: 999px;
-        border: 1px solid rgba(0,82,255,0.2); white-space: nowrap;
+        font-size: 12px; font-weight: 600; color: var(--accent);
+        background: var(--accent-weak); padding: 3px 10px; border-radius: 999px; border: none; white-space: nowrap;
     }
-    
-    div[data-testid="stSpinner"] p {
-        white-space: nowrap !important;
-    }
+
+    div[data-testid="stSpinner"] p { white-space: nowrap !important; }
     </style>
     """, unsafe_allow_html=True)
 
@@ -2001,7 +1960,7 @@ def render_department_timeline():
     fig = px.timeline(
         timeline_df, x_start="시작", x_end="종료", y="프로젝트명",
         color="상태",
-        color_discrete_map={"완료": "#0052FF", "진행중": "#C7D6FF"},
+        color_discrete_map={"완료": "#3182F6", "진행중": "#C7D6FF"},
         hover_data={
             "부서": True, 
             "담당자": True, 
@@ -2036,7 +1995,7 @@ def render_department_timeline():
         avg_df["소요시간(시간)"] = avg_df["소요시간(시간)"].round(1)
         st.dataframe(avg_df, width="stretch", hide_index=True)
     else:
-        st.caption("아직 완료 처리된 산출물이 없어 평균 소요 시간을 계산할 수 일습니다. 실험실 목록에서 산출물을 '완료 처리'해 보세요.")
+        st.caption("아직 완료 처리된 산출물이 없어 평균 소요 시간을 계산할 수 있습니다. 실험실 목록에서 산출물을 '완료 처리'해 보세요.")
 
 
 def render_ai_privacy_notice():
@@ -2250,6 +2209,9 @@ def show_main_page():
         div[data-testid="stRadio"] input[type="radio"] {
             display: none !important;
         }
+        div[data-testid="stRadio"] label[data-testid="stRadioOption"] > div > div:first-child {
+            display: none !important;
+        }
         div[data-testid="stRadio"] label {
             cursor: pointer !important;
             padding: 0 !important;
@@ -2261,7 +2223,7 @@ def show_main_page():
         div[data-testid="stRadio"] label p {
             font-size: 16px !important;
             font-weight: 600 !important;
-            color: #8C9BB0 !important; 
+            color: #8B95A1 !important; 
             margin: 0 !important;
             padding: 4px 4px 8px 4px !important; 
             border-bottom: 3px solid transparent !important; 
@@ -2269,14 +2231,14 @@ def show_main_page():
             transition: color 0.2s ease !important;
         }
         div[data-testid="stRadio"] label:hover p {
-            color: #0052FF !important;
+            color: #3182F6 !important;
         }
         div[data-testid="stRadio"] label[data-checked="true"] p,
         div[data-testid="stRadio"] label[aria-checked="true"] p,
         div[data-testid="stRadio"] label:has(input:checked) p {
-            color: #0052FF !important; 
-            font-weight: 800 !important;
-            border-bottom: 3px solid #0052FF !important; 
+            color: #3182F6 !important; 
+            font-weight: 700 !important;
+            border-bottom: 3px solid #3182F6 !important; 
         }
         </style>
     """, unsafe_allow_html=True)
@@ -2327,7 +2289,7 @@ def show_main_page():
                     trend_df["일자"] = pd.to_datetime(trend_df["일자"])
 
                     fig = px.bar(trend_df, x="일자", y="등록 건수", title="", labels={'일자': '', '등록 건수': ''})
-                    fig.update_traces(marker_color='#0052FF', marker_line_width=0)
+                    fig.update_traces(marker_color='#3182F6', marker_line_width=0)
                     fig.update_xaxes(tickformat="%m-%d")
                     fig.update_layout(
                         height=260, margin=dict(l=20, r=20, t=10, b=20),
@@ -2346,7 +2308,7 @@ def show_main_page():
                     cat_counts.columns = ['부서', '건수']
                     fig_pie = px.pie(
                         cat_counts, values='건수', names='부서', hole=0.65,
-                        color_discrete_sequence=['#0052FF', '#4D7CFF', '#7fa4ff', '#a9c1ff', '#0F172A', '#64748B', '#CBD5E1']
+                        color_discrete_sequence=['#3182F6', '#4D7CFF', '#7fa4ff', '#a9c1ff', '#0F172A', '#64748B', '#CBD5E1']
                     )
                     fig_pie.update_layout(
                         height=260, margin=dict(l=10, r=10, t=10, b=10), showlegend=True,
@@ -2388,108 +2350,16 @@ def show_main_page():
         st.caption("대학 구성원들이 공유한 개발 산출물을 탐색하고, 피드백과 이슈로 함께 개선해 나가는 공간입니다.")
         ai_privacy_ack = render_ai_privacy_notice()
 
-        # --- [실험실 상단 플로팅 팝오버 형태의 AI 어시스턴트 챗봇] ---
-        with st.popover("AI 어시스턴트에게 무엇이든 물어보기", width="stretch"):
-            st.markdown("##### AI 실시간 어시스턴트")
-            st.caption("질문과 함께 파일을 첨부하면 파일 형식·내부 구조·확인 가능한 내용까지 근거를 표시해 답변합니다.")
-
-            if ai_privacy_ack:
-                st.caption("개인정보 보호 안내 확인 완료 · 민감정보는 자동 마스킹됩니다.")
-            else:
-                st.warning("먼저 개인정보 보호 안내를 확인해 주세요.")
-
-            chat_file = st.file_uploader(
-                "분석할 파일 첨부 (선택)",
-                accept_multiple_files=False,
-                key="floating_chat_file",
-                help="CSV, Excel, JSON, TXT, PDF, Word, PowerPoint, 이미지 등. 읽지 못한 내용은 추측하지 않습니다."
-            )
-            if chat_file:
-                st.caption(f"첨부됨: {chat_file.name} · {len(chat_file.getvalue()):,} bytes")
-
-            chat_box = st.container(height=300)
-            with chat_box:
-                for msg in st.session_state['ai_chat_history']:
-                    with st.chat_message(msg["role"]):
-                        st.markdown(msg.get("display", msg["content"]))
-
-            chat_input_col, new_question_col = st.columns([8.8, 1.2], gap="small")
-            with chat_input_col:
-                chat_prompt = st.chat_input(
-                    "질문을 입력하세요...",
-                    key="floating_chat_input",
-                    disabled=not ai_privacy_ack
-                )
-            with new_question_col:
-                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-                new_question_clicked = st.button(
-                    "새 질문",
-                    key="new_ai_question_bottom",
-                    width="stretch",
-                    disabled=not ai_privacy_ack
-                )
-
-            if new_question_clicked:
-                st.session_state['ai_chat_history'] = [
-                    {"role": "assistant", "content": "안녕하세요. AI 어시스턴트입니다. 대학 행정 자동화나 개발 관련 궁금증을 편하게 질문해 주세요."}
-                ]
-                st.session_state.pop("floating_chat_file", None)
-                st.rerun()
-
-            if chat_prompt:
-                question = chat_prompt.strip()
-                evidence = ""
-                attachment_label = ""
-                if chat_file:
-                    attachment_label = f"첨부파일: `{chat_file.name}`"
-                    evidence = analyze_file_bytes(chat_file.getvalue(), chat_file.name, chat_file.type)
-                elif not question:
-                    question = "첨부 파일을 분석해 주세요."
-
-                safe_question, question_findings = sanitize_sensitive_text(question)
-                safe_evidence, evidence_findings = sanitize_sensitive_text(evidence)
-                detected_findings = sorted(set(question_findings + evidence_findings))
-                if detected_findings:
-                    st.warning(
-                        "민감정보가 감지되어 외부 AI 전송 전에 자동 마스킹했습니다: "
-                        + ", ".join(detected_findings)
-                    )
-
-                display_user = question + (f"\n\n{attachment_label}" if attachment_label else "")
-                payload_user = safe_question
-                if safe_evidence:
-                    payload_user += f"\n\n[첨부파일의 확인된 분석 결과]\n{safe_evidence}"
-                elif chat_file:
-                    payload_user += "\n\n[첨부파일 분석 결과]\n파일을 읽지 못했습니다. 확인되지 않은 내용은 추측하지 마세요."
-
-                st.session_state['ai_chat_history'].append({
-                    "role": "user",
-                    "content": payload_user,
-                    "display": display_user,
-                    "payload": payload_user
-                })
-
-                with chat_box:
-                    with st.chat_message("user"):
-                        st.markdown(display_user)
-
-                    with st.chat_message("assistant"):
-                        messages = [{
-                            "role": "system",
-                            "content": _build_ai_guardrail_system("당신은 대학 행정 자동화 및 개발을 돕는 친절한 AI 어시스턴트입니다.")
-                        }]
-                        recent_history = st.session_state['ai_chat_history'][-AI_CHAT_HISTORY_LIMIT:]
-                        for m in recent_history:
-                            if m["role"] in ["user", "assistant"]:
-                                messages.append({
-                                    "role": m["role"],
-                                    "content": _clip_text(m.get("payload", m["content"]), AI_CHAT_MESSAGE_LIMIT)
-                                })
-
-                        bot_ans = st.write_stream(stream_nvidia_llm_messages(messages))
-
-                st.session_state['ai_chat_history'].append({"role": "assistant", "content": bot_ans, "payload": bot_ans})
-                st.rerun()
+        # --- [AI 어시스턴트: 오른쪽 아래 버튼 → 팝업창] ---
+        st.markdown("""<style>
+        .st-key-open_ai_dialog { position: fixed; right: 28px; bottom: 28px; z-index: 999; width: auto !important; }
+        .st-key-open_ai_dialog div[data-testid="stButton"] > button { border-radius: 999px !important; padding: 12px 22px !important; min-height: 48px;
+            border: none !important; background-color: var(--accent) !important; box-shadow: var(--shadow-lg); }
+        .st-key-open_ai_dialog div[data-testid="stButton"] > button:hover { background-color: var(--accent-strong) !important; }
+        .st-key-open_ai_dialog div[data-testid="stButton"] > button p { color: #fff !important; font-weight: 700; }
+        </style>""", unsafe_allow_html=True)
+        if st.button("AI 어시스턴트", key="open_ai_dialog"):
+            show_ai_assistant_dialog(ai_privacy_ack)
 
         st.write("<br>", unsafe_allow_html=True)
 
@@ -2559,10 +2429,10 @@ def show_main_page():
                                 save_data(st.session_state['app_data'])
                                 
                                 if st.session_state.get('last_save_status') != "fail":
-                                    st.success("성공적으로 배포되었습니다.")
+                                    st.success("배포했어요.")
                                     st.rerun()
                     else:
-                        st.error("프로젝트 명과 파일을 모두 첨부해 주세요.")
+                        st.error("프로젝트 명과 파일을 모두 올려 주세요.")
 
         st.markdown("---")
 
@@ -2600,7 +2470,7 @@ def show_main_page():
                         for g_col, g_item in zip(g_cols, filtered_repo[row_start:row_start + g_cols_n]):
                             with g_col:
                                 with st.container(border=True):
-                                    _render_thumb(g_item)
+                                    _render_thumb_clickable(g_item, "gal")
                                     g_done = bool(g_item.get('completed_at'))
                                     g_status = "<span class='proj-status-done'>완료</span>" if g_done else "<span class='proj-status-progress'>진행중</span>"
                                     st.markdown(
@@ -2624,14 +2494,14 @@ def show_main_page():
                     top_col, action_col = st.columns(2)
                     with top_col:
                         if _get_thumb_entry(item):
-                            _render_thumb(item, width=220)
+                            _render_thumb_clickable(item, "lst")
                         is_done = bool(item.get('completed_at'))
                         status_html = "<span class='proj-status-done'>완료</span>" if is_done else "<span class='proj-status-progress'>진행중</span>"
                         manager_name = get_display_name(item['author'])
 
                         st.markdown(
                             f"<div class='repo-title-row'>"
-                            f"<p class='repo-title'>{item['title']}</p>{status_html}"
+                            f"<p class='repo-title'>{_html.escape(str(item['title']))}</p>{status_html}"
                             f"<span class='repo-cat-badge' style='margin-left:6px'>v{_latest_version(item)}</span>"
                             f"</div>",
                             unsafe_allow_html=True
@@ -2643,7 +2513,7 @@ def show_main_page():
                                 <span class='repo-author-badge'>{manager_name} · 등록 {item['date']}{completed_part}</span>
                             </div>
                         """, unsafe_allow_html=True)
-                        st.markdown(f"<p class='repo-desc'>{item['desc']}</p>", unsafe_allow_html=True)
+                        st.markdown(f"<p class='repo-desc'>{_fmt_text(item['desc'])}</p>", unsafe_allow_html=True)
 
                     current_user_str = str(st.session_state.get('user_id', '')).strip()
                     if current_user_str.endswith(".0"): 
@@ -2708,7 +2578,7 @@ def show_main_page():
                                     ]
                                     save_data(st.session_state['app_data'])
                                     if st.session_state.get('last_save_status') != "fail":
-                                        st.success("삭제되었습니다.")
+                                        st.success("삭제했어요.")
                                         st.rerun()
 
                     if can_manage and st.session_state.get(f"edit_toggle_{item['id']}", False):
@@ -2779,7 +2649,7 @@ def show_main_page():
                                     save_data(st.session_state['app_data'])
                                     if st.session_state.get('last_save_status') != "fail":
                                         st.session_state[f"edit_toggle_{item['id']}"] = False
-                                        st.success("수정되었습니다.")
+                                        st.success("수정했어요.")
                                         st.rerun()
 
                     if can_manage and st.session_state.get(f"newver_toggle_{item['id']}", False):
@@ -2819,7 +2689,7 @@ def show_main_page():
                                             save_data(st.session_state['app_data'])
                                             if st.session_state.get('last_save_status') != "fail":
                                                 st.session_state[f"newver_toggle_{item['id']}"] = False
-                                                st.success(f"v{_next_v}이 배포되었습니다.")
+                                                st.success(f"v{_next_v}을 배포했어요.")
                                                 st.rerun()
 
                     _all_versions = _version_numbers(item)
@@ -2884,7 +2754,7 @@ def show_main_page():
 
                         for f_idx, fb in enumerate(item['feedbacks']):
                             fb_display_name = get_display_name(fb['user'])
-                            safe_text = str(fb['text']).replace('\n', '<br>')
+                            safe_text = _fmt_text(fb['text'])
 
                             fb_col1, fb_col2 = st.columns([8.8, 1.2])
                             with fb_col1:
@@ -3012,7 +2882,7 @@ def show_main_page():
                                 if st.session_state.get('last_save_status') != "fail":
                                     st.rerun()
                             else:
-                                st.warning("NVIDIA API 또는 입력값 오류를 확인해 주세요.")
+                                st.warning("이슈 제목을 입력해 주세요.")
 
                     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -3153,6 +3023,8 @@ def show_main_page():
             st.info("아직 제출된 현황조사 데이터가 없습니다.")
         else:
             survey_df = pd.DataFrame(survey_list)
+            if "User_ID" in survey_df.columns:
+                survey_df["User_ID"] = survey_df["User_ID"].astype(str)
             st.markdown(f"**총 제출 건수:** {len(survey_df)}건")
             st.dataframe(survey_df, width="stretch", hide_index=True)
             
