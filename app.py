@@ -240,6 +240,67 @@ def _render_thumb(item, width="stretch"):
     return False
 
 
+# ---- 버전 관리: 버전 정보는 files 목록의 각 파일 항목(version, version_note ...)에 함께 저장됩니다.
+def _file_version(f):
+    try:
+        return int(f.get("version", 1))
+    except Exception:
+        return 1
+
+
+def _item_files(item):
+    """대표 이미지를 제외한 첨부파일 전체(모든 버전). 예전 단일 파일 데이터도 v1로 취급합니다."""
+    files = [f for f in (item.get("files", []) or []) if isinstance(f, dict) and not f.get("is_thumb")]
+    if not files and item.get("filename"):
+        files = [{"filename": item["filename"], "file_url": item.get("file_url"), "file_data": item.get("file_data", b"")}]
+    return files
+
+
+def _latest_version(item):
+    files = _item_files(item)
+    return max([_file_version(f) for f in files], default=1)
+
+
+def _files_of_version(item, v):
+    return [f for f in _item_files(item) if _file_version(f) == v]
+
+
+def _version_numbers(item):
+    return sorted({_file_version(f) for f in _item_files(item)}, reverse=True) or [1]
+
+
+def _version_meta(item, v):
+    for f in _files_of_version(item, v):
+        if f.get("version_date") or f.get("version_note") or f.get("version_author"):
+            return f
+    return {}
+
+
+def _render_file_box(item, f_info, key_prefix):
+    """파일 1개의 다운로드/미리보기 버튼 박스를 그립니다."""
+    f_name = f_info.get("filename", "")
+    file_ext = f_name.split('.')[-1].lower() if f_name else ''
+    has_url = bool(f_info.get('file_url')) and str(f_info['file_url']).startswith("http")
+    has_data = bool(f_info.get('file_data')) and len(f_info['file_data']) > 0
+    with st.container(border=True):
+        st.markdown(
+            f"<div style='font-size:13px; font-weight:600; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-bottom:6px;' title='{_html.escape(f_name)}'>{_html.escape(f_name)}</div>",
+            unsafe_allow_html=True
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            if has_url:
+                st.link_button("다운로드", url=f_info['file_url'], width="stretch")
+            elif has_data:
+                st.download_button("다운로드", data=f_info['file_data'], file_name=f_name, key=f"{key_prefix}_dl", width="stretch")
+            else:
+                st.button("만료", disabled=True, key=f"{key_prefix}_dl", width="stretch")
+        with c2:
+            if file_ext in ['html', 'htm', 'py', 'txt', 'csv', 'json', 'js', 'css', 'md'] and (has_url or has_data):
+                if st.button("미리보기", key=f"{key_prefix}_pv", width="stretch"):
+                    show_preview_modal(f_name, f_info.get('file_url'), f_info.get('file_data'))
+
+
 def _xml_text_from_zip(zf, member_names):
     texts = []
     for member in member_names:
@@ -557,9 +618,7 @@ def _build_ai_guardrail_system(role_description):
 - 파일을 읽지 못했거나 정보가 부족한 부분은 '확인 불가'라고 표시합니다.
 - 파일 형식만 보고 내용이나 오류를 추측하지 않습니다.
 - 코드가 아닌 표, JSON, 문서, 프레젠테이션, 이미지도 먼저 형식과 구조를 설명한 뒤 분석합니다.
-- 사용자가 한눈에 이해하도록 제목, 핵심 요약, 우선순위, 근거, 확인 필요 사항을 Markdown으로 구분합니다.
-- 사용자가 요청하지 않았다면 Mermaid 같은 다이어그램 코드 블록은 만들지 않고, 필요하면 글과 표로 설명합니다.
-- 입력에서 확인되지 않은 내용을 '추정'이나 '예상' 항목으로 새로 만들지 않습니다."""
+- 사용자가 한눈에 이해하도록 제목, 핵심 요약, 우선순위, 근거, 확인 필요 사항을 Markdown으로 구분합니다."""
 
 
 def _split_ai_feedback_sections(text):
@@ -602,7 +661,7 @@ def render_ai_feedback_card(feedback_text, feedback_time):
             unsafe_allow_html=True
         )
         st.markdown("#### 한눈에 보는 결론")
-        st.markdown(_no_mermaid(_clip_text(summary_body, 900)))
+        st.markdown(_clip_text(summary_body, 900))
 
         detail_sections = [section for i, section in enumerate(sections) if i != summary_index and section[1].strip()]
         if detail_sections:
@@ -610,7 +669,7 @@ def render_ai_feedback_card(feedback_text, feedback_time):
             for title, body in detail_sections:
                 expanded = "주요 발견" in title
                 with st.expander(title, expanded=expanded):
-                    st.markdown(_no_mermaid(body))
+                    st.markdown(body)
 
 
 def generate_ai_followup_stream(title, desc, ai_feedback, user_comment):
@@ -1977,7 +2036,7 @@ def render_department_timeline():
         avg_df["소요시간(시간)"] = avg_df["소요시간(시간)"].round(1)
         st.dataframe(avg_df, width="stretch", hide_index=True)
     else:
-        st.caption("아직 완료 처리된 산출물이 없어 평균 소요 시간을 계산할 수 있습니다. 실험실 목록에서 산출물을 '완료 처리'해 보세요.")
+        st.caption("아직 완료 처리된 산출물이 없어 평균 소요 시간을 계산할 수 일습니다. 실험실 목록에서 산출물을 '완료 처리'해 보세요.")
 
 
 def render_ai_privacy_notice():
@@ -2329,21 +2388,108 @@ def show_main_page():
         st.caption("대학 구성원들이 공유한 개발 산출물을 탐색하고, 피드백과 이슈로 함께 개선해 나가는 공간입니다.")
         ai_privacy_ack = render_ai_privacy_notice()
 
-        # --- AI 어시스턴트: 화면 오른쪽 아래 버튼 -> 팝업창 ---
-        st.markdown("""
-        <style>
-        .st-key-open_ai_dialog { position: fixed; right: 28px; bottom: 28px; z-index: 999; width: auto !important; }
-        .st-key-open_ai_dialog button {
-            border-radius: 999px !important; padding: 12px 22px !important; border: none !important;
-            background: linear-gradient(to right, var(--accent), var(--accent-secondary)) !important;
-            box-shadow: var(--shadow-accent-lg);
-        }
-        .st-key-open_ai_dialog button p,
-        .st-key-open_ai_dialog button:hover p { color: #fff !important; font-weight: 600; }
-        </style>
-        """, unsafe_allow_html=True)
-        if st.button("AI 어시스턴트", key="open_ai_dialog"):
-            show_ai_assistant_dialog(ai_privacy_ack)
+        # --- [실험실 상단 플로팅 팝오버 형태의 AI 어시스턴트 챗봇] ---
+        with st.popover("AI 어시스턴트에게 무엇이든 물어보기", width="stretch"):
+            st.markdown("##### AI 실시간 어시스턴트")
+            st.caption("질문과 함께 파일을 첨부하면 파일 형식·내부 구조·확인 가능한 내용까지 근거를 표시해 답변합니다.")
+
+            if ai_privacy_ack:
+                st.caption("개인정보 보호 안내 확인 완료 · 민감정보는 자동 마스킹됩니다.")
+            else:
+                st.warning("먼저 개인정보 보호 안내를 확인해 주세요.")
+
+            chat_file = st.file_uploader(
+                "분석할 파일 첨부 (선택)",
+                accept_multiple_files=False,
+                key="floating_chat_file",
+                help="CSV, Excel, JSON, TXT, PDF, Word, PowerPoint, 이미지 등. 읽지 못한 내용은 추측하지 않습니다."
+            )
+            if chat_file:
+                st.caption(f"첨부됨: {chat_file.name} · {len(chat_file.getvalue()):,} bytes")
+
+            chat_box = st.container(height=300)
+            with chat_box:
+                for msg in st.session_state['ai_chat_history']:
+                    with st.chat_message(msg["role"]):
+                        st.markdown(msg.get("display", msg["content"]))
+
+            chat_input_col, new_question_col = st.columns([8.8, 1.2], gap="small")
+            with chat_input_col:
+                chat_prompt = st.chat_input(
+                    "질문을 입력하세요...",
+                    key="floating_chat_input",
+                    disabled=not ai_privacy_ack
+                )
+            with new_question_col:
+                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+                new_question_clicked = st.button(
+                    "새 질문",
+                    key="new_ai_question_bottom",
+                    width="stretch",
+                    disabled=not ai_privacy_ack
+                )
+
+            if new_question_clicked:
+                st.session_state['ai_chat_history'] = [
+                    {"role": "assistant", "content": "안녕하세요. AI 어시스턴트입니다. 대학 행정 자동화나 개발 관련 궁금증을 편하게 질문해 주세요."}
+                ]
+                st.session_state.pop("floating_chat_file", None)
+                st.rerun()
+
+            if chat_prompt:
+                question = chat_prompt.strip()
+                evidence = ""
+                attachment_label = ""
+                if chat_file:
+                    attachment_label = f"첨부파일: `{chat_file.name}`"
+                    evidence = analyze_file_bytes(chat_file.getvalue(), chat_file.name, chat_file.type)
+                elif not question:
+                    question = "첨부 파일을 분석해 주세요."
+
+                safe_question, question_findings = sanitize_sensitive_text(question)
+                safe_evidence, evidence_findings = sanitize_sensitive_text(evidence)
+                detected_findings = sorted(set(question_findings + evidence_findings))
+                if detected_findings:
+                    st.warning(
+                        "민감정보가 감지되어 외부 AI 전송 전에 자동 마스킹했습니다: "
+                        + ", ".join(detected_findings)
+                    )
+
+                display_user = question + (f"\n\n{attachment_label}" if attachment_label else "")
+                payload_user = safe_question
+                if safe_evidence:
+                    payload_user += f"\n\n[첨부파일의 확인된 분석 결과]\n{safe_evidence}"
+                elif chat_file:
+                    payload_user += "\n\n[첨부파일 분석 결과]\n파일을 읽지 못했습니다. 확인되지 않은 내용은 추측하지 마세요."
+
+                st.session_state['ai_chat_history'].append({
+                    "role": "user",
+                    "content": payload_user,
+                    "display": display_user,
+                    "payload": payload_user
+                })
+
+                with chat_box:
+                    with st.chat_message("user"):
+                        st.markdown(display_user)
+
+                    with st.chat_message("assistant"):
+                        messages = [{
+                            "role": "system",
+                            "content": _build_ai_guardrail_system("당신은 대학 행정 자동화 및 개발을 돕는 친절한 AI 어시스턴트입니다.")
+                        }]
+                        recent_history = st.session_state['ai_chat_history'][-AI_CHAT_HISTORY_LIMIT:]
+                        for m in recent_history:
+                            if m["role"] in ["user", "assistant"]:
+                                messages.append({
+                                    "role": m["role"],
+                                    "content": _clip_text(m.get("payload", m["content"]), AI_CHAT_MESSAGE_LIMIT)
+                                })
+
+                        bot_ans = st.write_stream(stream_nvidia_llm_messages(messages))
+
+                st.session_state['ai_chat_history'].append({"role": "assistant", "content": bot_ans, "payload": bot_ans})
+                st.rerun()
 
         st.write("<br>", unsafe_allow_html=True)
 
@@ -2381,7 +2527,9 @@ def show_main_page():
                             for uf in uploaded_files:
                                 try:
                                     url = upload_to_gdrive_and_get_link(uf)
-                                    file_list.append({"filename": uf.name, "file_url": url})
+                                    file_list.append({"filename": uf.name, "file_url": url, "version": 1,
+                                                      "version_note": "최초 등록", "version_date": now_kst().strftime("%Y-%m-%d %H:%M"),
+                                                      "version_author": str(st.session_state.get('user_id', ''))})
                                 except Exception as e:
                                     st.error(f"'{uf.name}' 업로드 실패: {e}")
                                     
@@ -2459,7 +2607,7 @@ def show_main_page():
                                         f"<div class='repo-title-row'><p class='repo-title'>{_html.escape(str(g_item['title']))}</p>{g_status}</div>",
                                         unsafe_allow_html=True
                                     )
-                                    st.caption(f"{g_item.get('category', '일반')} · {get_display_name(g_item['author'])} · {str(g_item['date'])[:10]}")
+                                    st.caption(f"v{_latest_version(g_item)} · {g_item.get('category', '일반')} · {get_display_name(g_item['author'])} · {str(g_item['date'])[:10]}")
                                     if st.button("자세히 보기", key=f"gal_open_{g_item['id']}", width="stretch"):
                                         st.session_state["gallery_selected_id"] = g_item['id']
                                         st.rerun()
@@ -2484,6 +2632,7 @@ def show_main_page():
                         st.markdown(
                             f"<div class='repo-title-row'>"
                             f"<p class='repo-title'>{item['title']}</p>{status_html}"
+                            f"<span class='repo-cat-badge' style='margin-left:6px'>v{_latest_version(item)}</span>"
                             f"</div>",
                             unsafe_allow_html=True
                         )
@@ -2507,39 +2656,20 @@ def show_main_page():
                     can_manage = (current_user_str == item_author_str or is_user_admin(st.session_state.get('user_id')))
 
                     with action_col:
-                        existing_files = [f for f in item.get("files", []) if not f.get("is_thumb")]
-                        if item.get("filename") and not existing_files:
-                            existing_files = [{"filename": item["filename"], "file_url": item.get("file_url"), "file_data": item.get("file_data", b"")}]
-                            
+                        latest_v = _latest_version(item)
+                        existing_files = _files_of_version(item, latest_v)
                         if not existing_files:
                             st.markdown("<div style='text-align:center; padding:10px; color:var(--muted-foreground); font-size:12px; background:var(--muted); border-radius:8px;'>첨부파일 없음</div>", unsafe_allow_html=True)
                         else:
+                            st.caption(f"최신 버전 v{latest_v} 파일")
                             for f_idx, f_info in enumerate(existing_files):
-                                f_name = f_info.get("filename", "")
-                                file_ext = f_name.split('.')[-1].lower() if f_name else ''
-                                
-                                with st.container(border=True):
-                                    st.markdown(f"<div style='font-size:13px; font-weight:600; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-bottom:6px;' title='{f_name}'>{f_name}</div>", unsafe_allow_html=True)
-                                    
-                                    btn_c1, btn_c2 = st.columns(2)
-                                    with btn_c1:
-                                        if f_info.get('file_url') and str(f_info['file_url']).startswith("http"):
-                                            st.link_button("다운로드", url=f_info['file_url'], width="stretch")
-                                        elif f_info.get('file_data') and len(f_info['file_data']) > 0:
-                                            st.download_button("다운로드", data=f_info['file_data'], file_name=f_name, key=f"dl_{item['id']}_{f_idx}", width="stretch")
-                                        else:
-                                            st.button("만료", disabled=True, key=f"dl_{item['id']}_{f_idx}", width="stretch")
-                                            
-                                    with btn_c2:
-                                        preview_supported = file_ext in ['html', 'htm', 'py', 'txt', 'csv', 'json', 'js', 'css', 'md']
-                                        has_file = (f_info.get('file_url') and str(f_info['file_url']).startswith("http")) or (f_info.get('file_data') and len(f_info['file_data']) > 0)
-                                        
-                                        if preview_supported and has_file:
-                                            if st.button("미리보기", key=f"pv_{item['id']}_{f_idx}", width="stretch"):
-                                                show_preview_modal(f_name, f_info.get('file_url'), f_info.get('file_data'))
+                                _render_file_box(item, f_info, f"dl_{item['id']}_{f_idx}")
 
                     if can_manage:
-                        m_col1, m_col2, m_col3, m_spacer = st.columns([1.3, 1.3, 1.3, 2.1])
+                        m_col1, m_col2, m_col3, m_col4 = st.columns([1.3, 1.3, 1.3, 1.6])
+                        with m_col4:
+                            if st.button("새 버전 업로드", key=f"newver_open_{item['id']}", width="stretch"):
+                                st.session_state[f"newver_toggle_{item['id']}"] = not st.session_state.get(f"newver_toggle_{item['id']}", False)
                         with m_col1:
                             edit_toggle_key = f"edit_toggle_{item['id']}"
                             if st.button("내용 수정", key=f"edit_open_{item['id']}", width="stretch"):
@@ -2587,10 +2717,11 @@ def show_main_page():
                             edit_desc = st.text_area("설명 수정", value=item['desc'])
                             
                             st.markdown("###### 첨부파일 관리")
-                            existing_files_for_edit = [f for f in item.get("files", []) if not f.get("is_thumb")]
-                            thumb_entries = [f for f in item.get("files", []) if f.get("is_thumb")]
-                            if item.get("filename") and not existing_files_for_edit:
-                                existing_files_for_edit = [{"filename": item["filename"], "file_url": item.get("file_url")}]
+                            _lv = _latest_version(item)
+                            st.caption(f"최신 버전(v{_lv})의 파일을 관리합니다. 이전 버전은 아래 '버전 기록'에서 확인할 수 있습니다.")
+                            existing_files_for_edit = [{k: v for k, v in f.items() if k != 'file_data'} for f in _files_of_version(item, _lv)]
+                            other_entries = [f for f in (item.get("files", []) or []) if isinstance(f, dict) and not f.get("is_thumb") and _file_version(f) != _lv]
+                            thumb_entries = [f for f in (item.get("files", []) or []) if isinstance(f, dict) and f.get("is_thumb")]
                             
                             del_flags = []
                             if existing_files_for_edit:
@@ -2619,7 +2750,11 @@ def show_main_page():
                                     for uf in new_uploads:
                                         try:
                                             new_url = upload_to_gdrive_and_get_link(uf)
-                                            updated_files.append({"filename": uf.name, "file_url": new_url})
+                                            _meta = _version_meta(item, _lv)
+                                            updated_files.append({"filename": uf.name, "file_url": new_url, "version": _lv,
+                                                                  "version_note": _meta.get("version_note", ""),
+                                                                  "version_date": _meta.get("version_date", ""),
+                                                                  "version_author": _meta.get("version_author", "")})
                                         except Exception as e:
                                             st.error(f"'{uf.name}' 업로드 실패: {e}")
                                     
@@ -2639,13 +2774,71 @@ def show_main_page():
                                                 final_thumbs = [{"filename": new_thumb.name, "file_url": upload_to_gdrive_and_get_link(new_thumb), "is_thumb": True}]
                                             except Exception as e:
                                                 st.error(f"대표 이미지 업로드 실패: {e}")
-                                    item['files'] = updated_files + final_thumbs
+                                    item['files'] = other_entries + updated_files + final_thumbs
                                     
                                     save_data(st.session_state['app_data'])
                                     if st.session_state.get('last_save_status') != "fail":
                                         st.session_state[f"edit_toggle_{item['id']}"] = False
                                         st.success("수정되었습니다.")
                                         st.rerun()
+
+                    if can_manage and st.session_state.get(f"newver_toggle_{item['id']}", False):
+                        _next_v = _latest_version(item) + 1
+                        with st.form(f"newver_form_{item['id']}", clear_on_submit=True):
+                            st.markdown(f"###### 새 버전 업로드 (v{_next_v})")
+                            st.caption("새로 올린 파일이 최신 버전(v%d)이 되고, 이전 버전은 '버전 기록'에 그대로 보관됩니다." % _next_v)
+                            ver_note = st.text_area("변경 내용 (릴리스 노트)", placeholder="예: 학과코드 대조 로직 수정, 오류 3건 해결")
+                            ver_files = st.file_uploader("새 버전 파일 (여러 개 선택 가능)", accept_multiple_files=True, key=f"newver_files_{item['id']}")
+                            ver_submit = st.form_submit_button(f"v{_next_v} 배포하기", type="primary")
+                            if ver_submit:
+                                if not ver_files:
+                                    st.error("새 버전 파일을 첨부해 주세요.")
+                                else:
+                                    with st.spinner("새 버전을 업로드 중입니다..."):
+                                        _now = now_kst().strftime("%Y-%m-%d %H:%M")
+                                        new_entries = []
+                                        for uf in ver_files:
+                                            try:
+                                                new_entries.append({
+                                                    "filename": uf.name,
+                                                    "file_url": upload_to_gdrive_and_get_link(uf),
+                                                    "version": _next_v,
+                                                    "version_note": ver_note.strip(),
+                                                    "version_date": _now,
+                                                    "version_author": str(st.session_state.get('user_id', ''))
+                                                })
+                                            except Exception as e:
+                                                st.error(f"'{uf.name}' 업로드 실패: {e}")
+                                        if new_entries:
+                                            base_files = [f for f in (item.get("files", []) or []) if isinstance(f, dict)]
+                                            if not base_files and item.get("filename"):
+                                                base_files = [{"filename": item["filename"], "file_url": item.get("file_url"), "version": 1}]
+                                            item['files'] = base_files + new_entries
+                                            item['filename'] = new_entries[0]['filename']
+                                            item['file_url'] = new_entries[0]['file_url']
+                                            save_data(st.session_state['app_data'])
+                                            if st.session_state.get('last_save_status') != "fail":
+                                                st.session_state[f"newver_toggle_{item['id']}"] = False
+                                                st.success(f"v{_next_v}이 배포되었습니다.")
+                                                st.rerun()
+
+                    _all_versions = _version_numbers(item)
+                    with st.expander(f"버전 기록 ({len(_all_versions)}개)"):
+                        for _v in _all_versions:
+                            _m = _version_meta(item, _v)
+                            _tag = " · 최신" if _v == _all_versions[0] else ""
+                            _date = _m.get("version_date") or (item.get("date", "") if _v == 1 else "")
+                            _who = get_display_name(_m.get("version_author") or item.get("author", ""))
+                            _note = _m.get("version_note") or ("최초 등록" if _v == 1 else "")
+                            st.markdown(f"**v{_v}{_tag}** · {_date} · {_html.escape(str(_who))}")
+                            if _note:
+                                st.caption(_html.escape(str(_note)))
+                            _vf = _files_of_version(item, _v)
+                            _cols = st.columns(min(3, max(1, len(_vf))))
+                            for _i, _f in enumerate(_vf):
+                                with _cols[_i % len(_cols)]:
+                                    _render_file_box(item, _f, f"hv_{item['id']}_{_v}_{_i}")
+                            st.markdown("---")
 
                     st.write("")
 
@@ -2663,7 +2856,7 @@ def show_main_page():
                             with placeholder.container():
                                 st.info("AI 어시스턴트가 업로드된 파일의 형식과 내용을 분석하여 답변을 생성하고 있습니다. 잠시만 기다려 주세요.")
                                 with st.chat_message("assistant"):
-                                    analysis_files = [f for f in item.get('files', []) if not f.get('is_thumb')]
+                                    analysis_files = _files_of_version(item, _latest_version(item)) if item.get('files') else item.get('files', [])
                                     if not analysis_files and item.get('filename'):
                                         analysis_files = [{
                                             "filename": item.get('filename', ''),
@@ -2819,7 +3012,7 @@ def show_main_page():
                                 if st.session_state.get('last_save_status') != "fail":
                                     st.rerun()
                             else:
-                                st.warning("이슈 제목을 입력해 주세요.")
+                                st.warning("NVIDIA API 또는 입력값 오류를 확인해 주세요.")
 
                     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -2960,8 +3153,6 @@ def show_main_page():
             st.info("아직 제출된 현황조사 데이터가 없습니다.")
         else:
             survey_df = pd.DataFrame(survey_list)
-            if "User_ID" in survey_df.columns:
-                survey_df["User_ID"] = survey_df["User_ID"].astype(str)
             st.markdown(f"**총 제출 건수:** {len(survey_df)}건")
             st.dataframe(survey_df, width="stretch", hide_index=True)
             
