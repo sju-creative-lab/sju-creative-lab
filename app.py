@@ -19,6 +19,8 @@ import re
 import xml.etree.ElementTree as ET
 import streamlit.components.v1 as components
 import html as _html
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 # ==========================================
 # NVIDIA Build API 설정 (OpenAI 호환 방식 - Streaming)
@@ -191,13 +193,34 @@ def _download_file_bytes(file_url):
         return None, f"파일을 읽는 중 오류가 발생했습니다: {type(exc).__name__}"
 
 
-@st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
-def _load_thumb_bytes(file_url, max_w=800):
-    """대표 이미지를 받아 안전한 JPEG(가로 최대 800px)로 변환해 캐시합니다. 실패하면 예외(캐시되지 않음)."""
+# 대표 이미지 캐시: 서버 메모리에 보관하고(1시간, 실패는 1분), 여러 장을 동시에 내려받아 첫 화면 지연을 줄입니다.
+_THUMB_CACHE = {}
+_THUMB_LOCK = threading.Lock()
+_THUMB_TTL = 3600
+_THUMB_FAIL_TTL = 60
+_THUMB_MAX = 300
+
+
+def _drive_file_id(url):
+    m = re.search(r"[?&]id=([\w-]+)", url) or re.search(r"/d/([\w-]+)", url)
+    return m.group(1) if m else None
+
+
+def _fetch_thumb_jpeg(file_url, max_w):
     from PIL import Image, ImageOps
-    data, err = _download_file_bytes(file_url)
+    data = None
+    fid = _drive_file_id(file_url) if "drive.google.com" in file_url else None
+    if fid:  # 드라이브 썸네일 주소는 작은 이미지를 바로 줘서 원본 전체를 받는 것보다 훨씬 빠릅니다.
+        try:
+            r = requests.get(f"https://drive.google.com/thumbnail?id={fid}&sz=w{max_w}", timeout=8)
+            if r.status_code == 200 and r.content and r.headers.get("content-type", "").startswith("image/"):
+                data = r.content
+        except Exception:
+            data = None
     if not data:
-        raise ValueError(err or "이미지를 받지 못했습니다.")
+        data, err = _download_file_bytes(file_url)
+        if not data:
+            raise ValueError(err or "이미지를 받지 못했습니다.")
     img = Image.open(io.BytesIO(data))
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "LA", "P"):
@@ -210,8 +233,59 @@ def _load_thumb_bytes(file_url, max_w=800):
     if img.width > max_w:
         img = img.resize((max_w, max(1, int(img.height * max_w / img.width))))
     out = io.BytesIO()
-    img.save(out, format="JPEG", quality=85)
+    img.save(out, format="JPEG", quality=82)
     return out.getvalue()
+
+
+def _load_thumb_bytes(file_url, max_w=800):
+    """대표 이미지를 JPEG(가로 max_w 이하)로 돌려줍니다. 실패하면 예외."""
+    key = (file_url, max_w)
+    now = time.time()
+    with _THUMB_LOCK:
+        hit = _THUMB_CACHE.get(key)
+    if hit and now - hit[0] < (_THUMB_TTL if hit[1] else _THUMB_FAIL_TTL):
+        if hit[1] is None:
+            raise ValueError(hit[2])
+        return hit[1]
+    try:
+        data = _fetch_thumb_jpeg(file_url, max_w)
+    except Exception as exc:
+        with _THUMB_LOCK:
+            _THUMB_CACHE[key] = (time.time(), None, str(exc))
+        raise
+    with _THUMB_LOCK:
+        _THUMB_CACHE[key] = (time.time(), data, "")
+        if len(_THUMB_CACHE) > _THUMB_MAX:
+            for old_key in sorted(_THUMB_CACHE, key=lambda k: _THUMB_CACHE[k][0])[:len(_THUMB_CACHE) - _THUMB_MAX]:
+                _THUMB_CACHE.pop(old_key, None)
+    return data
+
+
+def _prefetch_thumbs(items, max_w=560):
+    """보여줄 카드들의 대표 이미지를 한꺼번에(동시에) 미리 받아 둡니다."""
+    urls = []
+    now = time.time()
+    for it in items:
+        entry = _get_thumb_entry(it)
+        url = entry.get("file_url") if entry else None
+        if not url or url in urls:
+            continue
+        with _THUMB_LOCK:
+            hit = _THUMB_CACHE.get((url, max_w))
+        if hit and now - hit[0] < (_THUMB_TTL if hit[1] else _THUMB_FAIL_TTL):
+            continue
+        urls.append(url)
+    if not urls:
+        return
+
+    def _one(u):
+        try:
+            _load_thumb_bytes(u, max_w)
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=min(6, len(urls))) as ex:
+        list(ex.map(_one, urls))
 
 
 def _get_thumb_entry(item):
@@ -2543,9 +2617,12 @@ def show_main_page():
                 if selected_item is None:
                     items_to_show = []
                     g_cols_n = 3
-                    for row_start in range(0, len(filtered_repo), g_cols_n):
+                    gal_limit = st.session_state.get("gal_limit", 12)
+                    gal_visible = filtered_repo[:gal_limit]
+                    _prefetch_thumbs(gal_visible, 560)
+                    for row_start in range(0, len(gal_visible), g_cols_n):
                         g_cols = st.columns(g_cols_n)
-                        for g_col, g_item in zip(g_cols, filtered_repo[row_start:row_start + g_cols_n]):
+                        for g_col, g_item in zip(g_cols, gal_visible[row_start:row_start + g_cols_n]):
                             with g_col:
                                 with st.container(border=True, height=410):
                                     _render_thumb_clickable(g_item, "gal")
@@ -2560,11 +2637,20 @@ def show_main_page():
                                     if st.button("자세히 보기", key=f"gal_open_{g_item['id']}", width="stretch"):
                                         st.session_state["gallery_selected_id"] = g_item['id']
                                         st.rerun()
+                    if len(filtered_repo) > gal_limit:
+                        if st.button(f"더 보기 (남은 {len(filtered_repo) - gal_limit}개)", key="gal_more", width="stretch"):
+                            st.session_state["gal_limit"] = gal_limit + 12
+                            st.rerun()
                 else:
                     items_to_show = [selected_item]
                     if st.button("← 갤러리로 돌아가기", key="gal_back"):
                         st.session_state["gallery_selected_id"] = None
                         st.rerun()
+
+            list_limit = st.session_state.get("list_limit", 5)
+            if view_mode == "목록":
+                items_to_show = filtered_repo[:list_limit]
+                _prefetch_thumbs(items_to_show, 560)
 
             for item in items_to_show:
                 with st.container(border=True):
@@ -2964,6 +3050,11 @@ def show_main_page():
                                 st.warning("이슈 제목을 입력해 주세요.")
 
                     st.markdown("</div>", unsafe_allow_html=True)
+
+            if view_mode == "목록" and len(filtered_repo) > list_limit:
+                if st.button(f"더 보기 (남은 {len(filtered_repo) - list_limit}개)", key="list_more", width="stretch"):
+                    st.session_state["list_limit"] = list_limit + 5
+                    st.rerun()
 
     # ---------------- 탭 3: 계정 관리 및 부서 설정 (관리자 전용) ----------------
     elif selected_tab == "계정 관리" and is_admin:
